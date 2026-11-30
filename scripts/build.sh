@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build script for LPC1769 CNC/PnP Firmware
 # Cross-compiles for ARM Cortex-M3 using arm-none-eabi-g++
-# Generates binary with timestamp: cnc_lpc1769_YYYYMMDDHH.bin
+# Generates binary with timestamp: cnc_lpc1769_YYYYMMDDHHMM.bin
 
 set -e
 
@@ -18,11 +18,11 @@ CC=arm-none-eabi-g++
 CFLAGS="-std=gnu++14 -g3 -Wall -Wextra -fno-exceptions -fno-rtti -fno-delete-null-pointer-checks"
 INCLUDES="-I $INCLUDE_DIR -I $BASE_DIR"
 
-# Get current timestamp for binary naming
-TIMESTAMP=$(date +"%Y%m%d%H")
+# Get current timestamp for binary naming (YYYYMMDDHHMM format)
+TIMESTAMP=$(date +"%Y%m%d%H%M")
 YEAR=$(date +"%Y")
 
-# Binary name format: cnc_lpc1769_YYYYMMDDHH.bin
+# Binary name format: cnc_lpc1769_YYYYMMDDHHMM.bin
 BIN_NAME="cnc_lpc1769_${TIMESTAMP}.bin"
 
 # Create directories if they don't exist
@@ -48,7 +48,6 @@ echo ""
 echo "=== Generando archivo binario ==="
 
 # Generate binary from main.obj using objcopy
-# This creates the firmware binary with the timestamp format
 if [ -f "obj/main.o" ]; then
     arm-none-eabi-objcopy -O binary -I elf32-littlearm obj/main.o "$BIN_DIR/$BIN_NAME"
     echo "Archivo binario generado: $BIN_DIR/$BIN_NAME"

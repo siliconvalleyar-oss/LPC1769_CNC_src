@@ -40,6 +40,24 @@ static float machine_x = 0.0F;
 static float machine_y = 0.0F;
 static float machine_z = 0.0F;
 
+//! Z-axis touch plate / probe configuration
+//! \brief Settings for Z-touch plate probing
+typedef struct {
+    bool enabled;           //!< Whether Z-probe is active
+    float trigger_height;   //!< Height at which probe triggers (mm)
+    float retract_height;   //!< Height to retract after probe (mm)
+    bool z_zero_set;        //!< Whether Z-zero has been set
+} ZProbeConfig;
+
+//! Global Z-probe configuration
+//! \brief Configuration for Z-axis probing system
+static ZProbeConfig z_probe = {
+    .enabled = true,
+    .trigger_height = -5.0f,   //!< Probe triggers at -5mm below current Z
+    .retract_height = 5.0f,    //!< Retract 5mm after probe
+    .z_zero_set = false
+};
+
 //! Function prototypes
 //! \brief Menu and calculation functions
 static void show_main_menu(void);
@@ -47,6 +65,8 @@ static void show_tool_menu(void);
 static void calculate_axis_offsets(float* x, float* y, float* z, int tool_index);
 static void apply_tool_offsets(int tool_index);
 static void process_tool_change(int tool_index);
+static void handle_z_probe(void);
+static void set_z_zero(void);
 
 //! Main application entry point
 //! \brief Firm initialization and main loop for CNC/PnP operations
@@ -92,7 +112,7 @@ int main(void) {
 static void show_main_menu(void) {
     int choice;
 
-    // TODO: Implement serial input reading for LPC1769
+    // TODO: Implement serial input reading for LPC171769
     // For now, demonstrate menu logic
 
     // Default to tool 1 for demonstration
@@ -214,6 +234,51 @@ static void process_tool_change(int tool_index) {
     // printf("Tool changed to: %s\n", tools[tool_index].name);
 }
 
+//! Handle Z-probe input
+//! \brief Handles Z-axis probe/touch plate detection for Z-zero setting
+static void handle_z_probe(void) {
+    // TODO: Implement Z-probe hardware interface for LPC1769
+    // This would typically:
+    // 1. Move Z-axis down slowly until contact switch activates
+    // 2. Record the Z position at trigger
+    // 3. Retract Z-axis
+    // 4. Set Z-zero at that position
+    
+    // TODO: Implement serial LCD output
+    // printf("Z-probe sequence started...\n");
+    // printf("Moving Z-down at slow feed...\n");
+    
+    // Simulate probe sequence for demonstration
+    // In real implementation, read physical probe switch state
+    // if (probe_switch_activated()) {
+    //     z_probe.z_zero_set = true;
+    //     machine_z = current_z_position;
+    //     printf("Z-zero set at Z = %.3f mm\n", machine_z);
+    // }
+    // printf("Retracting Z-axis...\n");
+    
+    // For now, just display status
+    // printf("Z-probe: %sabled, Z-zero: %s\n",
+    //        z_probe.enabled ? "en" : "dis",
+    //        z_probe.z_zero_set ? "set" : "not set");
+}
+
+//! Set Z-zero position
+//! \brief Sets the current Z position as machine zero (Z-zero)
+//! \note This should be called after Z-probe sequence or manual adjustment
+static void set_z_zero(void) {
+    // Set Z-zero at current position
+    machine_z = 0.0F;
+    z_probe.z_zero_set = true;
+    
+    // TODO: Implement EEPROM storage for LPC1769
+    // eeprom_write_z_zero(machine_z);
+    
+    // TODO: Implement serial LCD output
+    // printf("Z-zero set at Z = %.3f mm\n", machine_z);
+    // printf("All subsequent moves use this as Z-zero\n");
+}
+
 //! Handle menu input
 //! \brief Processes menu selection input from serial console
 //! \param input The character input from the user
@@ -279,16 +344,25 @@ static void handle_menu_input(char input) {
             //        machine_x, machine_y, machine_z);
             break;
 
-        case 'm':
-            // Show main menu
-            show_main_menu();
+        case 'z':
+            // Z-axis adjustment menu
+            // TODO: Implement Z-probe sequence
+            // printf("=== Z-axis Adjustment Menu ===\n");
+            // printf("1. Set Z-zero (probe)\n");
+            // printf("2. Adjust Z offset\n");
+            // printf("3. Return to main menu\n");
             break;
 
         case 'h':
             // Show help
             // TODO: Implement
             // printf("Ayuda: use 1-6 para seleccionar herramienta\n");
-            // printf("c = calcular offsets, p = posicion actual, h = ayuda\n");
+            // printf("z = ajustes Z, c = calcular offsets, p = posicion actual, h = ayuda\n");
+            break;
+
+        case 'm':
+            // Show main menu
+            show_main_menu();
             break;
 
         default:

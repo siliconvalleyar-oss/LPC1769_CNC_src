@@ -1,155 +1,198 @@
-# Smoothieware Skills Documentation
+# OEM Kuttercraft CNC - Skills Documentation
 
 ## Overview
+This document outlines the reusable procedures and skills for configuring, building, and testing the Marlin firmware for the OEM Kuttercraft CNC project. Skills live in the `tool_tmp/` directory and can be referenced by contributors.
 
-Smoothieware is a highly configurable firmware for CNC machines, 3D printers, and other motion control systems. This document describes the key "skills" or areas of expertise needed to work with, configure, and extend the firmware.
+## Available Skills
 
-## Core Skills
+### 1. Firmware Configuration Skills
 
-### 1. Firmware Configuration
-- Editing `configuration.txt` files
-- Understanding panel/panel configuration sections
-- Setting pin mappings and SPI channels
-- Enabling/disabling modules via build defines
-- Configuring axis limits, steps per unit, and kinematics
+#### Skill: Configure Endstops for NC Switches
+**File**: `tool_tmp/test_marlin.py` (configuration section)  
+**Purpose**: Set endstop hit states for normally closed (NC) switches with internal pullups  
+**Changes made**:
+- `X_MIN_ENDSTOP_HIT_STATE: LOW` - Switch X cerrado = TRIGGERED
+- `Y_MIN_ENDSTOP_HIT_STATE: LOW` - Switch Y cerrado = TRIGGERED  
+- `Z_MIN_ENDSTOP_HIT_STATE: LOW` - Sensor Z: metal detectado = TRIGGERED
 
-### 2. Build System
-- **Makefile-based build**: Top-level `makefile` orchestrates mbed build + src build
-  - Targets: `all`, `clean`, `debug-store`, `flash`, `dfu`, `upload`, `debug`, `console`
-  - Build type: `Checked` (default, recommended) with MRI debug monitor support
-  - Variables: `BUILD_TYPE`, `CNC`, `AXIS`, `PAXIS`, `EXCLUDE_MODULES`
-- **Rakefile (Ruby)**: More flexible build system
-  - Build types: `Checked`, `Release`, `Debug`, `Testing`
-  - Module exclusion system for CNC vs 3D printer builds
-  - Web UI generation task
-  - Version tracking from git
+**When to use**: When switches are NC (Normally Closed) and `ENDSTOPPULLUPS` is enabled  
+**Test**: Run `M119` - should show TRIGGERED when switches are activated
 
-### 3. Module System
-- Modules are located in `src/modules/` and `src/libs/`
-- Modules can be excluded at build time via `EXCLUDE_MODULES`
-- Default excludes differ for CNC vs 3D printer builds
-- CNC build excludes: `tools/filamentdetector`, `tools/scaracal`, `tools/temperaturecontrol`, `tools/temperatureswitch`, `tools/extruder`
-- 3D printer build excludes: `tools/drillingcycles`, `tools/spindle`
+#### Skill: Fix Z Axis Direction
+**File**: `Marlin/Configuration.h` line 1921  
+**Purpose**: Fix Z axis where "zero is at maximum and incrementing moves down"  
+**Change**: `#define INVERT_Z_DIR false` → `#define INVERT_Z_DIR true`  
+**Combined with**: `#define Z_HOME_DIR -1` for correct homming behavior  
 
-### 4. Kernel and Module Initialization
-- Main entry point: `src/main.cpp`
-- `Kernel` class manages module registration and event dispatching
-- Modules are created with `new(AHB0) ModuleName()` and added via `kernel->add_module()`
-- Conditional compilation with `#ifndef NO_TOOLS_*` flags
-- Module loading order matters (e.g., ExtruderMaker before TemperatureControl)
+**When to use**: When `G1 Z10` moves toward the material/sensor instead of away  
+**Test**: 
+- `G1 Z10` should move Z up (away from material)
+- `G1 Z-10` should move Z down (toward material/sensor)
 
-### 5. USB and Connectivity
-- USB device stack with CDC, MSD (SD card), and Serial support
-- USB initialization in `main.cpp` via `u.init()`
-- MSD (SD card) support controllable via `DISABLEMSD` define
-- USB Serial port configurable as second console
-- DFU (Device Firmware Upgrade) support
+#### Skill: Enable Z Probe Homing
+**File**: `Marlin/Configuration.h` line ~1506  
+**Purpose**: Enable Z axis homing using the proximity sensor  
+**Change**: `#define USE_PROBE_FOR_Z_HOMING` (activate)  
+**Effect**: `G28` will move Z toward the probe/sensor until metal detected
 
-### 6. SD Card and File System
-- SD card driver via `SDFAT` library
-- SPI interface for SD card (P0.18-0.15 on LPC1768)
-- `SDCard` object instantiated in `main.cpp`
-- Config override file loading from SD card
-- FAT file system operations
+**When to use**: When `G28` should home the Z axis using the probe instead of doing nothing
 
-### 7. Stepper Motor Control
-- `StepperMotor` library for motor control
-- `StepTicker` for step timing generation
-- Planner module for path planning and acceleration/deceleration
-- Coordinate systems: Cartesian, Delta, SCARA, H-Bot, Kartesian
+#### Skill: Enable Display (RepRapDiscount Full Graphic)
+**File**: `Marlin/Configuration.h` line ~3150  
+**Purpose**: Enable the RepRapDiscount Full Graphic Smart Controller  
+**Change**: `#define REPRAP_DISCOUNT_FULL_GRAPHIC_SMART_CONTROLLER` (activate)  
+**Effect**: LCD menu system works, contrast adjustable via potenciómetro
 
-### 8. Temperature Control
-- `TemperatureControlPool` manages multiple temperature zones
-- Support for thermistors, thermocouples (MAX6675, MAX31855)
-- PID control support
-- Heater bed and extruder temperature control
-- `TemperatureSwitch` for mode switching
+**When to use**: When the display was unresponsive or blank
 
-### 9. Endstops and Probes
-- `Endstops` module for limit switches
-- `ZProbe` for auto-bed leveling/probing
-- Probe types: simple Z probe, BLTouch, capacitive sensing
-- Endstop configuration in `[endstops]` section
+### 2. Build and Upload Skills
 
-### 10. Spindle and Laser Control
-- `SpindleMaker` for spindle control
-- Analog spindle, Huanyang Modbus spindle, PWM spindle
-- Laser control via `Laser` module
-- Laser power control and fire/stop commands
+#### Skill: Compile Firmware
+**Command**: `platformio run`  
+**Purpose**: Compile the Marlin firmware  
+**Output**: `.pio/build/mega2560/firmware.elf` and `.hex` file  
+**Memory**: 41.3% RAM, 39.1% Flash (with display and endstop changes)  
+**Location**: `/mnt/disk/src/desktop_src/CNC_Firmware/Marlin/`
 
-### 11. Panel and User Interface
-- Panel class for LCD/controller integration
-- Supported panels: RepRapDiscount GLCD, Viki2, Mini VIKI2, ST7565 OLED, Universal Adapter
-- Screen hierarchy: MainMenu, Prepare, Jog, Extruder, Probe, WCS, Control, Custom, DynMenu
-- Custom panel configuration via pin definitions
+#### Skill: Upload Firmware
+**Command**: `platformio run --target upload`  
+**Purpose**: Upload compiled firmware to Arduino Mega 2560  
+**Requirements**: 
+- Arduino connected to `/dev/ttyACM0` or `/dev/ttyS0` at 115200 baud
+- Bootloader responsive
+- `upload_protocol = custom` in platformio.ini
 
-### 12. Networking
-- Full TCP/IP stack (UIP-based)
-- Ethernet support
-- HTTP server for configuration and status
-- Telnet, SFTP, DHCP configuration
-- Network disablable via `NONETWORK` define
+**When board is disconnected**: Compilation succeeds, upload fails gracefully (see `build_upload_script.py`)
 
-### 13. Configuration Management
-- `Config` class for parsing and storing configuration values
-- `ConfigValue` for typed configuration values (bool, number, string)
-- Configuration override file mechanism (M500/M501 commands)
-- Default config from `ConfigSamples/`
+#### Skill: Compile and Upload (One-step)
+**Command**: `python3 tool_tmp/build_upload_script.py`  
+**Purpose**: One-step compile and upload with menu interface  
+**Features**:
+- Menu-driven interface (options 1-5)
+- Automatic port detection
+- Handles case when plate is disconnected
+- Compiles first, then attempts upload
 
-### 14. Motion Planning and Coordinates
-- `Planner` module for coordinated motion
-- `Robot` module for kinematic transformations
-- Kinematics: Delta, SCARA, H-Bot, Kartesian
-- Coordinate systems: Primary axes, Robot actuators, WCS (Work Coordinate System)
+### 3. Testing Skills
 
-### 15. Tool Management
-- `ToolManager` for tool changing and tool definitions
-- Extruder, drill, laser tool configurations
-- Tool-specific G-code handling
+#### Skill: Test Endstops with M119
+**Command**: Send `M119` via serial monitor at 115200 baud  
+**Expected with current config**:
+- `x_min: TRIGGERED` (switch X cerrado)
+- `y_min: NOT_TRIGGERED` (switch Y al medio/abierto)  
+- `z_min: TRIGGERED` (LED sensor encendido = metal detectado)
 
-### 16. Safety Features
-- `KillButton` for emergency stop
-- Watchdog timer support
-- `SwitchPool` for tool switch management
-- `CurrentControl` for motor current limiting
+**How to test**:
+1. Connect Arduino to computer
+2. Open serial monitor at 115200 baud
+3. Send `M119`
+4. Observe endstop states
 
-## Platform-Specific Skills
+**Script alternative**: Run `python3 tool_tmp/test_marlin.py` and select option 1
 
-### LPC1768 (ARM Cortex-M3)
-- NXP LPC1768 microcontroller
-- CMSIS and device driver library (`src/libs/LPC17xx/`)
-- Mbed OS integration
-- GPIO pin mapping (P0.x, P1.x, P4.x etc.)
-- SPI, UART, ADC, PWM peripherals
-- 64KB AHBSRAM0 for critical objects
+#### Skill: Test Homming with G28
+**Command**: Send `G28` via serial monitor  
+**Expected behavior**:
+- X axis: Moves to X_MIN switch, stops when closed
+- Y axis: Moves to Y_MIN switch, stops at appropriate position  
+- Z axis: Moves toward proximity sensor, stops when LED encendido (metal detectado)
+- **Total time**: ~20 seconds
 
-### mbed Integration
-- Mbed OS components from `mbed/drop/` and `mbed/src/`
-- Build integration between mbed and Smoothieware
-- LPC1768 GCC ARM toolchain
+**Script alternative**: Run `python3 tool_tmp/test_marlin.py` and select option 2
 
-## Extension Skills
+#### Skill: Test Z Axis Direction
+**Commands**: 
+- `G1 Z10` - Should move Z up (away from material)
+- `G1 Z-10` - Should move Z down (toward material/sensor)
 
-### Adding New Modules
-1. Create new `.cpp`/`.h` files in `src/modules/` or `src/libs/`
-2. Register module in `main.cpp` via `kernel->add_module()`
-3. Add to build excludes if needed
-4. Update configuration if user-facing
+**Expected with `INVERT_Z_DIR true`**:
+- `G1 Z10` moves Z up
+- `G1 Z-10` moves Z down
 
-### Custom Panels
-- Create new panel class in `src/modules/utils/panel/panels/`
-- Register panel type checksum in configuration matching system
-- Define pin mappings in `configuration.txt`
+**Script alternative**: Run `python3 tool_tmp/test_marlin.py` and select option 3 or 4
 
-### Kinematics extensions
-- Add new kinematic model to `src/modules/robot/`
-- Update `Robot.h` for registration
-- Configure axis mappings in configuration
+### 4. Troubleshooting Skills
 
-## Learning Resources
+#### Skill: Diagnose Endstop Issues
+**Symptom**: `M119` shows all `NOT_TRIGGERED`  
+**Cause**: Wrong `HIT_STATE` configuration  
+**Fix**: Ensure `X_MIN_ENDSTOP_HIT_STATE`, `Y_MIN_ENDSTOP_HIT_STATE`, `Z_MIN_ENDSTOP_HIT_STATE` are set to `LOW` for NC switches + pullups
 
-- `docs/ssd1306_oled.md` - Existing documentation example
-- `ConfigSamples/` - Configuration samples for different boards
-- `src/modules/` - Source code for module patterns
-- `src/config.default` - Compile-time defaults template
-- Git history for change tracking
+**Symptom**: Z axis moves opposite direction  
+**Cause**: `INVERT_Z_DIR` set incorrectly  
+**Fix**: Toggle `INVERT_Z_DIR` between `true` and `false`
+
+#### Skill: Fix Display Issues
+**Symptom**: LCD blank or unresponsive  
+**Cause**: `REPRAP_DISCOUNT_FULL_GRAPHIC_SMART_CONTROLLER` disabled  
+**Fix**: Activate `#define REPRAP_DISCOUNT_FULL_GRAPHIC_SMART_CONTROLLER` in Configuration.h
+
+#### Skill: No Serial Response After G28
+**Cause**: Marlin is controlling motors during homming, no serial bandwidth  
+**Workaround**: Wait 20+ seconds after `G28`, then send `M119` to check endstop states  
+**Alternative**: Observe physical axis movement (more reliable than serial)
+
+### 4. Project Files Skills
+
+#### Skill: Navigate Project Structure
+**Root directory**: `/mnt/disk/src/desktop_src/CNC_Firmware/`
+
+**Key directories**:
+- `Marlin/` - Marlin firmware source + Configuration.h
+- `docs/` - Documentation (7 Markdown files)
+- `tool_tmp/` - Skills and test scripts
+- `.pio/` - PlatformIO build artifacts
+
+**Key files**:
+- `Marlin/Configuration.h` - Main configuration (6 changes documented)
+- `platformio.ini` - Build configuration
+- `Kuttercraft_CNC_Config.zip` - Complete package (docs + scripts + changes)
+
+#### Skill: Manage Documentation
+**Zip file**: `Kuttercraft_CNC_Config.zip` (25 Kb)  
+**Contains**: 
+- 6 Markdown documentation files in `docs/`
+- 2 test scripts in `tool_tmp/`
+- `modificaciones_txt.txt` with code changes
+
+**To recreate zip**: 
+```bash
+cd /mnt/disk/src/desktop_src/CNC_Firmware
+zip -r Kuttercraft_CNC_Config.zip docs/ tool_tmp/ modificaciones_txt.txt
+```
+
+## Skill Application Order
+
+When setting up a fresh OEM Kuttercraft CNC, apply skills in this order:
+
+1. **First**: Configure endstops (Skill 1) - most critical for safety
+2. **Second**: Fix Z axis direction (Skill 2) - ensures intuitive movement
+3. **Third**: Enable Z probe homing (Skill 3) - for automatic Z zero setup
+4. **Fourth**: Enable display (Skill 4) - for user interface
+5. **Then**: Test with scripts (Skills 5-7) - verify everything works
+6. **Finally**: Document and backup (Skills 8-9) - for future reference
+
+## Contributing New Skills
+
+To add a new skill:
+1. Create a new Markdown file in `docs/` or a script in `tool_tmp/`
+2. Follow the format of existing skills
+3. Document:
+   - Purpose of the skill
+   - When to use it
+   - Changes made to configuration
+   - How to test/verify
+   - Troubleshooting tips
+4. Reference the skill in this README or `PROJECT_SUMMARY.md`
+
+## References
+
+- **Marlin Documentation**: https://marlinfw.org/
+- **PlatformIO Docs**: https://docs.platformio.org/
+- **RAMPS 1.4 Pinout**: Standard Arduino Mega pin mapping
+- **RepRapDiscount Wiki**: https://reprap.org/wiki/RepRapDiscount_Full_Graphic_Smart_Controller
+
+---
+*Skills documentation last updated: November 20, 2026*  
+*Project: OEM Kuttercraft CNC - Marlin Firmware Configuration*  
+*Documentation folder: `/mnt/disk/src/desktop_src/CNC_Firmware/docs/`*

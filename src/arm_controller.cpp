@@ -16,8 +16,9 @@ ArmController::ArmController()
 
 ArmController::~ArmController() {}
 
-bool ArmController::init(const PickPlaceConfig& config) {
+bool ArmController::init(const PickPlaceSettings& config) {
     config_ = config;
+    mode_ = ControllerMode::CNC_MODE;
     pnp_mode_ = false;
     current_x_ = 0.0F;
     current_y_ = 0.0F;
@@ -39,6 +40,7 @@ bool ArmController::init(const PickPlaceConfig& config) {
 
 void ArmController::set_mode(bool pnp_mode) {
     pnp_mode_ = pnp_mode;
+    mode_ = pnp_mode ? ControllerMode::PNP_MODE : ControllerMode::CNC_MODE;
     // When switching modes, adjust controller behavior
     if (pnp_mode_) {
         // PnP mode: slower more precise movements, component alignment
@@ -51,11 +53,21 @@ bool ArmController::is_pnp_mode() const {
     return pnp_mode_;
 }
 
+ArmControllerStatus ArmController::get_status() const {
+    ArmControllerStatus status;
+    status.mode = mode_;
+    status.current_x = current_x_;
+    status.current_y = current_y_;
+    status.current_z = current_z_;
+    status.controllers_initialized = (x_controller_ != nullptr && y_controller_ != nullptr && z_controller_ != nullptr);
+    return status;
+}
+
 bool ArmController::move_to_component(const NCComponent& component) {
     if (pnp_mode_) {
         // Pick-and-place mode: move to component position with proper clearance
-        float target_x = component.position.x;
-        float target_y = component.position.y;
+        float target_x = component.position[0];
+        float target_y = component.position[1];
         float target_z = current_z_; // Start at current Z
 
         // Raise to clearance height first
@@ -85,14 +97,14 @@ bool ArmController::move_to_component(const NCComponent& component) {
     } else {
         // CNC mode: direct move
         if (x_controller_) {
-            x_controller_->move_to(component.position.x, component.position.y, component.position.z);
+            x_controller_->move_to(component.position[0], component.position[1], component.position[2]);
         }
         if (y_controller_) {
-            y_controller_->move_to(component.position.x, component.position.y, component.position.z);
+            y_controller_->move_to(component.position[0], component.position[1], component.position[2]);
         }
-        current_x_ = component.position.x;
-        current_y_ = component.position.y;
-        current_z_ = component.position.z;
+        current_x_ = component.position[0];
+        current_y_ = component.position[1];
+        current_z_ = component.position[2];
         return true;
     }
 }
@@ -156,8 +168,8 @@ void ArmController::cycle_component(const NCComponent& component) {
     // Move to place position (could be different location)
     // For now, use component's reference designator as target
     NCComponent place_comp = component;
-    place_comp.position.x += 10.0F;  // Offset for next component
-    place_comp.position.y += 10.0F;
+    place_comp.position[0] += 10.0F;  // Offset for next component
+    place_comp.position[1] += 10.0F;
 
     move_to_component(place_comp);
     place_component();

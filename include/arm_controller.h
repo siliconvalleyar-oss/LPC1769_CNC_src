@@ -6,18 +6,30 @@
 #include <cstdint>
 #include "pololu_controller.h"
 #include "nc_parser.h"
+#include "config.h"
 
 namespace CNC {
 
-struct PickPlaceConfig {
-    std::string home_position;     // Home X,Y,Z coordinates
-    std::string pick_position;     // Pick-up position
-    std::string place_position;    // Place position
-    float component_clearance;     // Clearance height above components
-    float pick_height;             // Height for picking up component
-    float place_height;            // Height for placing component
-    bool convertible_to_cnc;     // Can switch between CNC and PnP mode
+//! Controller modes
+enum ControllerMode {
+    CNC_MODE,
+    PNP_MODE
 };
+
+//! Status information for the arm controller
+struct ArmControllerStatus {
+    ControllerMode mode;
+    bool pnp_mode;
+    float current_x;
+    float current_y;
+    float current_z;
+    bool controllers_initialized;
+};
+
+//! Configuration structure for Pick-and-Place arm
+/*!
+ * \note This struct is defined in config.h; included for completeness.
+ */
 
 class ArmController {
 public:
@@ -25,7 +37,7 @@ public:
     ~ArmController();
 
     // Initialize arm controller with configuration
-    bool init(const PickPlaceConfig& config);
+    bool init(const PickPlaceSettings& config);
 
     // Switch between CNC mode and Pick-and-Place mode
     void set_mode(bool pnp_mode);
@@ -33,8 +45,11 @@ public:
     // Get current mode
     bool is_pnp_mode() const;
 
+    // Get controller status
+    ArmControllerStatus get_status() const;
+
     // Move to a component position from NC file
-    bool move_to_component(const CNC::NCComponent& component);
+    bool move_to_component(const NCComponent& component);
 
     // Move to home position
     void move_to_home();
@@ -46,19 +61,20 @@ public:
     void place_component();
 
     // Generate a complete pick-and-place cycle from component data
-    void cycle_component(const CNC::NCComponent& component);
+    void cycle_component(const NCComponent& component);
 
-    // Get current position
+    // Get current position as string
     std::string get_position() const;
 
     // Set pololu controllers for each axis
     void set_pololu_controllers(
-        PololuController* x_controller,
-        PololuController* y_controller,
-        PololuController* z_controller);
+        PololuController* x,
+        PololuController* y,
+        PololuController* z);
 
 private:
-    PickPlaceConfig config_;
+    PickPlaceSettings config_;
+    ControllerMode mode_;
     bool pnp_mode_;
     float current_x_;
     float current_y_;

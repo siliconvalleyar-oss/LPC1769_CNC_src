@@ -1,23 +1,12 @@
+#ifndef CONFIG_H
+#define CONFIG_H
+
 #include <array>
 #include <string>
 #include <vector>
 #include <cstdint>
 
-#ifndef CONFIG_H
-#define CONFIG_H
-
 namespace CNC {
-
-//! CNC Machine Configuration
-/*!
- * Configuration for a 5-pololu stepper CNC controller
- * convertible to pick-and-place operation.
- *
- * Hardware: NXP LPC1769 ARM Cortex-M3
- * Stepper Drivers: 5 x Pololu A4988 or similar
- * Axes: X, Y, Z (CNC) + A, B (Pick-and-Place conversion)
- */
-
 //! Number of Pololu stepper drivers (X, Y, Z + extra for PnP)
 constexpr int NUM_POLOLU_CONTROLLERS = 5;
 
@@ -116,7 +105,6 @@ void moves_to_stepper_commands(
     const std::vector<NCPoint>& moves,
     PololuController* controllers[3],
     bool pnp_mode = false);
-
 } // namespace CNC
 
 #endif // CONFIG_H

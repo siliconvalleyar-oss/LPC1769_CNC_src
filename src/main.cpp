@@ -58,8 +58,85 @@ static ZProbeConfig z_probe = {
     .z_zero_set = false
 };
 
+//! UART communication with Raspberry Pi
+//! \brief Structure for serial communication status and data
+typedef struct {
+    bool enabled;           //!< Whether UART communication is active
+    bool raspberry_present; //!< Whether Raspberry Pi is connected
+    float component_positions[6][3]; //!< SMD component positions {x, y, z} for 6 components
+    int component_count;    //!< Number of components detected
+    float last_rx_time;     //!< Last received time from Raspberry Pi
+    float tx_timeout;       //!< TX timeout in seconds
+} UARTComm;
+
+//! Global UART communication state
+//! \brief Communication state with Raspberry Pi for component positioning
+static UARTComm uart_comm = {
+    .enabled = false,
+    .raspberry_present = false,
+    .component_count = 0,
+    .last_rx_time = 0.0f,
+    .tx_timeout = 5.0f
+};
+
+//! Pick-and-Place state machine
+//! \brief States for intelligent PnP operation
+typedef enum {
+    PNP_IDLE = 0,          //!< System idle, waiting for command
+    PNP_SCANNING,         //!< Scanning for component positions
+    PNP_PICKING,          //!< Picking component from feeder
+    PNP_PLACING,          //!< Placing component on PCB
+    PNP_RETURN_HOME,      //!< Returning to home position
+    PNP_ERROR             //!< Error state
+} PNPState;
+
+//! Intelligent PnP system state
+//! \brief Current state and data for the PnP system
+typedef struct {
+    PNPState state;         //!< Current PnP state
+    int current_component; //!< Index of current component being processed
+    float component_x, y, z; //!< Current component position
+    bool tool_changed;      //!< Whether tool was changed since last operation
+    float pick_height;      //!< Height for picking components
+    float place_height;     //!< Height for placing components
+} PNPSystem;
+
+//! Global PnP system state
+//! \brief Intelligent PnP system configuration and state
+static PNPSystem pnp_system = {
+    .state = PNP_IDLE,
+    .current_component = 0,
+    .pick_height = 5.0f,
+    .place_height = 2.0f
+};
+
+//! SMD Component definition
+//! \brief Structure describing an SMD component to be placed
+typedef struct {
+    char ref_des[16];       //!< Reference designator (e.g., "R1", "C1")
+    float position[3];      //!< X, Y, Z position in mm
+    char designator[8];     //!< Component designator (e.g., "RES", "CAP")
+    float value[4];         //!< Component value parameters
+    bool placed;           //!< Whether component has been placed
+} SMDComponent;
+
+//! Pre-configured SMD components for demonstration
+//! \brief Default component positions for pick-and-place
+static SMDComponent smd_components[10] = {
+    {"R1", {0.0f, 0.0f, 0.0f}, "RES", {220.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"C1", {10.0f, 0.0f, 0.0f}, "CAP", {10.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"R2", {20.0f, 0.0f, 0.0f}, "RES", {1000.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"C2", {30.0f, 0.0f, 0.0f}, "CAP", {100.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"U1", {0.0f, 20.0f, 0.0f}, "IC", {0.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"D1", {10.0f, 20.0f, 0.0f}, "LED", {0.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"R3", {20.0f, 20.0f, 0.0f}, "RES", {470.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"C3", {30.0f, 20.0f, 0.0f}, "CAP", {47.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"TP1", {0.0f, 30.0f, 0.0f}, "TEST", {0.0f, 0.0f, 0.0f, 0.0f}, false},
+    {"TP2", {10.0f, 30.0f, 0.0f}, "TEST", {0.0f, 0.0f, 0.0f, 0.0f}, false}
+};
+
 //! Function prototypes
-//! \brief Menu and calculation functions
+//! \brief Menu and system functions
 static void show_main_menu(void);
 static void show_tool_menu(void);
 static void calculate_axis_offsets(float* x, float* y, float* z, int tool_index);
@@ -67,6 +144,10 @@ static void apply_tool_offsets(int tool_index);
 static void process_tool_change(int tool_index);
 static void handle_z_probe(void);
 static void set_z_zero(void);
+static void handle_uart_communication(void);
+static void scan_piece_for_routing(void);
+static void update_pnp_state(void);
+static void intelligent_pick_place(void);
 
 //! Main application entry point
 //! \brief Firm initialization and main loop for CNC/PnP operations
@@ -91,14 +172,23 @@ int main(void) {
     // Switch to Pick-and-Place mode
     arm_controller.set_mode(true);
 
+    // Initialize UART communication (disabled by default, can be enabled via menu)
+    // UART communication with Raspberry Pi for component positioning
+
     // Show main menu
     show_main_menu();
 
     // Main application loop
     while (1) {
-        // Process arm controller operations
-        // This is where CNC path processing or PnP component placement
-        // would be handled based on the application mode
+        // Process intelligent PnP operations
+        update_pnp_state();
+
+        // Process intelligent pick-and-place
+        intelligent_pick_place();
+
+        // Handle UART communication with Raspberry Pi (periodic check)
+        // This is non-blocking and runs in main loop
+        // handle_uart_communication();
 
         // In a real application, you would process NC files,
         // handle component placement, or handle CNC toolpaths here
@@ -108,12 +198,13 @@ int main(void) {
 }
 
 //! Show main menu system
-//! \brief Displays the main menu and handles user input for tool management
+//! \brief Displays the main menu and handles user input for tool management,
+//! Z-adjustment, PnP operations, and UART communication status
 static void show_main_menu(void) {
     int choice;
 
-    // TODO: Implement serial input reading for LPC171769
-    // For now, demonstrate menu logic
+    // TODO: Implement serial input reading for LPC1769
+    // For now, demonstrate menu logic with default selections
 
     // Default to tool 1 for demonstration
     current_tool = 0;
@@ -130,6 +221,13 @@ static void show_main_menu(void) {
     //        tools[current_tool].x_offset,
     //        tools[current_tool].y_offset,
     //        tools[current_tool].z_offset);
+
+    // Display PnP and UART status
+    // printf("=== System Status ===\n");
+    // printf("PnP State: %s\n", (pnp_system.state == PNP_IDLE) ? "IDLE" : "ACTIVE");
+    // printf("UART Enabled: %s\n", uart_comm.enabled ? "YES" : "NO");
+    // printf("Raspberry Pi: %s\n", uart_comm.raspberry_present ? "CONNECTED" : "DISCONNECTED");
+    // printf("Components detected: %d\n", uart_comm.component_count);
 }
 
 //! Show tool management menu
@@ -279,6 +377,246 @@ static void set_z_zero(void) {
     // printf("All subsequent moves use this as Z-zero\n");
 }
 
+//! Handle UART communication with Raspberry Pi
+//! \brief Manages serial communication status and Raspberry Pi detection
+//! \note Runs in main loop, non-blocking
+static void handle_uart_communication(void) {
+    // TODO: Implement UART hardware interface for LPC1769
+    // This function should:
+    // 1. Check if UART data is available from Raspberry Pi
+    // 2. Parse incoming component position data
+    // 3. Update uart_comm.component_positions with detected SMD positions
+    // 4. Update uart_comm.raspberry_present flag
+    // 5. Send status updates to Raspberry Pi if needed
+    
+    // For now, simulate periodic Raspberry Pi detection
+    // In real implementation, read UART status register and data
+    
+    // Simulated: Check if Raspberry Pi is responding
+    // static float time_since_last_rx = 0.0f;
+    // time_since_last_rx += 0.01f;  // Assuming 10ms loop iteration
+    
+    // if (time_since_last_rx > uart_comm.tx_timeout) {
+    //     // Check UART for data
+    //     // if (uart_data_available()) {
+    //     //     parse_component_data(uart_read());
+    //     // }
+    //     // uart_comm.raspberry_present = check_raspberry_ping();
+    //     // time_since_last_rx = 0.0f;
+    // }
+    
+    // For demonstration, maintain current state
+    // printf("UART: %s, Raspberry: %s, Components: %d\n",
+    //        uart_comm.enabled ? "ON" : "OFF",
+    //        uart_comm.raspberry_present ? "YES" : "NO",
+    //        uart_comm.component_count);
+}
+
+//! Scan piece for routing
+//! \brief Scans the PCB piece to determine its position and SMD component locations.
+//! This uses Z-probe touch scanning at multiple points to establish accurate
+//! machine coordinates and component positions relative to the board origin.
+static void scan_piece_for_routing(void) {
+    // TODO: Implement Z-probe scanning sequence for piece positioning
+    // This function should:
+    // 1. Move Z-axis to safe height above piece
+    // 2. Sequentially probe multiple reference points on the PCB
+    // 3. Calculate board origin and orientation based on probe results
+    // 4. Detect SMD component heights/positions via Z-touch scanning
+    // 5. Update machine coordinates and component positions
+    // 6. Set z_probe.z_zero_set = true after successful scan
+    
+    // Typical scanning sequence:
+    // - Probe at 4 corners of the PCB
+    // - Probe at component locations
+    // - Calculate transformation matrix
+    // - Update machine_x, machine_y, machine_z
+    
+    // For demonstration, simulate a scan result
+    // printf("=== Piece Scanning Started ===\n");
+    // printf("Probing reference points...\n");
+    
+    // // Example: Probe at 4 corners
+    // // float corner_positions[4][3] = {{0,0,0}, {length,0,0}, {length,width,0}, {0,width,0}};
+    // // for each corner:
+    // //   move Z-down slowly
+    // //   wait for probe trigger
+    // //   record Z position
+    
+    // // Calculate board origin and orientation
+    // // Update machine coordinates
+    
+    // // Then scan component positions
+    // // printf("Scanning component positions...\n");
+    
+    // // Set Z-zero after successful scan
+    // // set_z_zero();
+    
+    // printf("Piece scan complete.\n");
+    // printf("Board origin established.\n");
+    // printf("Z-zero: %s\n", z_probe.z_zero_set ? "SET" : "NOT SET");
+    
+    // TODO: Implement actual Z-probe hardware interface for LPC1769
+    
+    // For now, just display status and offer to enable features
+    // printf("Scan available via menu option 'z' if Z-probe enabled\n");
+}
+
+//! Update PnP state machine
+//! \brief Advances the intelligent pick-and-place state machine
+//! \note Runs in main loop, handles state transitions and component processing
+static void update_pnp_state(void) {
+    // Intelligent PnP state machine management
+    // This handles the sequence: IDLE -> SCANNING -> PICKING -> PLACING -> RETURN_HOME -> IDLE
+    
+    // State transitions based on current state and conditions
+    switch (pnp_system.state) {
+        case PNP_IDLE:
+            // Wait for trigger or UART data from Raspberry Pi
+            // If communication enabled and Raspberry has data, transition to SCANNING
+            if (uart_comm.enabled && uart_comm.raspberry_present && uart_comm.component_count > 0) {
+                pnp_system.state = PNP_SCANNING;
+                pnp_system.current_component = 0;
+                // printf("PnP: Transitioning to SCANNING mode - %d components detected\n", uart_comm.component_count);
+            }
+            // Otherwise remain in IDLE
+            break;
+            
+        case PNP_SCANNING:
+            // Perform piece scanning to establish exact positions
+            // scan_piece_for_routing();
+            
+            // After scanning, move to first component picking
+            if (true) {  // Scan complete (placeholder)
+                pnp_system.state = PNP_PICKING;
+                // printf("PnP: Scanning complete, moving to PICKING component %d\n", pnp_system.current_component + 1);
+            }
+            break;
+            
+        case PNP_PICKING:
+            // Intelligent picking logic:
+            // - Move to component position (X, Y from UART data)
+            // - Lower Z to pick height
+            // - Activate vacuum/gripper
+            // - Verify component pickup
+            // - Raise Z to safe height
+            // - Transition to PLACING
+            
+            // For demonstration, advance after short delay
+            // if (pick_complete) {
+            pnp_system.state = PNP_PLACING;
+            // printf("PnP: Component %d picked, transitioning to PLACING\n", pnp_system.current_component + 1);
+            //}
+            break;
+            
+        case PNP_PLACING:
+            // Intelligent placing logic:
+            // - Move to placement position on PCB
+            // - Lower Z to place height
+            // - Deactivate vacuum/gripper
+            // - Verify component placement
+            // - Raise Z to safe height
+            // - Mark component as placed
+            // - Move to next component or return home
+            
+            // Mark current component as placed
+            if (pnp_system.current_component >= 0 && pnp_system.current_component < 10) {
+                // smd_components[pnp_system.current_component].placed = true;
+            }
+            
+            // Move to next component or return home
+            pnp_system.current_component++;
+            if (pnp_system.current_component >= uart_comm.component_count && uart_comm.component_count > 0) {
+                // All components placed, return home
+                pnp_system.state = PNP_RETURN_HOME;
+                // printf("PnP: All components placed, returning home\n");
+            } else if (uart_comm.component_count > 0) {
+                // Pick next component
+                pnp_system.state = PNP_PICKING;
+                // printf("PnP: Picking next component %d\n", pnp_system.current_component + 1);
+            } else {
+                // No more components, return home
+                pnp_system.state = PNP_RETURN_HOME;
+            }
+            break;
+            
+        case PNP_RETURN_HOME:
+            // Return to home position, reset to IDLE
+            pnp_system.state = PNP_IDLE;
+            // printf("PnP: Returned to home position\n");
+            break;
+            
+        case PNP_ERROR:
+            // Error handling: stop motors, signal error, wait for reset
+            // printf("PnP: Error state - check hardware\n");
+            // pnp_system.state = PNP_IDLE;  // Auto-recover or wait for manual reset
+            break;
+    }
+}
+
+//! Intelligent pick-and-place operation
+//! \brief Executes the PnP sequence for current component based on state and positions
+//! \note Uses UART data for component positions if communication enabled,
+//! otherwise uses pre-configured SMD component positions
+static void intelligent_pick_place(void) {
+    // Intelligent pick-and-place execution
+    // This is the core function that coordinates X, Y, Z movement with
+    // smart decision-making based on communication status and component data
+    
+    // Check if we have valid component positions
+    bool has_positions = false;
+    float target_x = 0.0f, target_y = 0.0f, target_z = 0.0f;
+    
+    if (uart_comm.enabled && uart_comm.raspberry_present && uart_comm.component_count > 0) {
+        // Use UART-detected component positions
+        has_positions = true;
+        if (pnp_system.current_component < uart_comm.component_count) {
+            target_x = uart_comm.component_positions[pnp_system.current_component][0];
+            target_y = uart_comm.component_positions[pnp_system.current_component][1];
+            target_z = uart_comm.component_positions[pnp_system.current_component][2];
+            // printf("PnP: Using UART position %d: X=%.2f, Y=%.2f, Z=%.2f\n",
+            //        pnp_system.current_component + 1, target_x, target_y, target_z);
+        }
+    } else if (pnp_system.current_component < 10) {
+        // Use pre-configured SMD component positions
+        has_positions = true;
+        target_x = smd_components[pnp_system.current_component].position[0];
+        target_y = smd_components[pnp_system.current_component].position[1];
+        target_z = smd_components[pnp_system.current_component].position[2];
+        // printf("PnP: Using configured position %d: X=%.2f, Y=%.2f, Z=%.2f\n",
+        //        pnp_system.current_component + 1, target_x, target_y, target_z);
+    }
+    
+    if (has_positions) {
+        // TODO: Implement actual arm controller movement
+        // Example movement sequence:
+        // 1. Move X,Y to component position at safe Z height
+        // arm_controller.move_to_xy(target_x, target_y, pnp_system.pick_height);
+        // 
+        // 2. Lower Z to pick height
+        // arm_controller.move_to_z(target_z + pnp_system.pick_height);
+        // 
+        // 3. Activate pickup mechanism (vacuum/gripper)
+        // arm_controller.pick_component();
+        // 
+        // 4. Raise Z to safe height
+        // arm_controller.move_to_z(pnp_system.pick_height);
+        // 
+        // 5. Move to placement position
+        // arm_controller.move_to_xy(placement_x, placement_y);
+        // 
+        // 6. Lower Z to place height
+        // arm_controller.move_to_z(place_height);
+        // 
+        // 7. Deactivate pickup mechanism
+        // arm_controller.place_component();
+        // 
+        // 8. Return to home or next position
+        // printf("PnP: Picking and placing component %d at (%.2f, %.2f, %.2f)\n",
+        //        pnp_system.current_component + 1, target_x, target_y, target_z);
+    }
+}
+
 //! Handle menu input
 //! \brief Processes menu selection input from serial console
 //! \param input The character input from the user
@@ -350,19 +688,55 @@ static void handle_menu_input(char input) {
             // printf("=== Z-axis Adjustment Menu ===\n");
             // printf("1. Set Z-zero (probe)\n");
             // printf("2. Adjust Z offset\n");
+            // printf("3. Scan piece for routing\n");
+            // printf("4. Return to main menu\n");
+            break;
+
+        case 'pnp':
+            // PnP intelligent menu
+            // TODO: Implement PnP control
+            // printf("=== Intelligent PnP Menu ===\n");
+            // printf("1. Start PnP sequence\n");
+            // printf("2. Stop PnP\n");
             // printf("3. Return to main menu\n");
+            break;
+
+        case 'u':
+            // UART communication toggle
+            // Toggle UART communication with Raspberry Pi
+            uart_comm.enabled = !uart_comm.enabled;
+            // printf("UART communication %s\n", uart_comm.enabled ? "ENABLED" : "DISABLED");
+            if (!uart_comm.enabled) {
+                // Reset communication state when disabling
+                uart_comm.raspberry_present = false;
+                uart_comm.component_count = 0;
+                // printf("UART state reset\n");
+            }
             break;
 
         case 'h':
             // Show help
             // TODO: Implement
             // printf("Ayuda: use 1-6 para seleccionar herramienta\n");
-            // printf("z = ajustes Z, c = calcular offsets, p = posicion actual, h = ayuda\n");
+            // printf("z = ajustes Z, pnp = PnP inteligente, u = UART/Raspberry, c = offsets, p = posicion\n");
             break;
 
         case 'm':
             // Show main menu
             show_main_menu();
+            break;
+
+        case 'r':
+            // Reset/Restart menu
+            // TODO: Implement system reset
+            // printf("Reiniciando sistema...\n");
+            // printf("UART: %s\n", uart_comm.enabled ? "ON" : "OFF");
+            // printf("PnP state: %s\n", (int)pnp_system.state);
+            break;
+
+        case 's':
+            // Scan piece for routing
+            scan_piece_for_routing();
             break;
 
         default:

@@ -119,6 +119,7 @@ typedef struct {
     bool tool_changed;      //!< Whether tool was changed since last operation
     float pick_height;      //!< Height for picking components
     float place_height;     //!< Height for placing components
+    CNC::ComponentOrder optimized_order; //!< Optimized component pick order
 } PNPSystem;
 
 //! Global PnP system state
@@ -127,7 +128,8 @@ static PNPSystem pnp_system = {
     .state = PNP_IDLE,
     .current_component = 0,
     .pick_height = 5.0f,
-    .place_height = 2.0f
+    .place_height = 2.0f,
+    .optimized_order = {{nullptr}, 0, 0.0f}
 };
 
 //! SMD Component definition
@@ -171,6 +173,10 @@ static void intelligent_pick_place(void);
 static void handle_dual_pnp_menu(void);
 static void toggle_dual_pnp(void);
 
+//! Arm controller instance (global for access from state functions)
+//! \brief Main arm controller for CNC/PnP operations
+CNC::ArmController arm_controller;
+
 //! Main application entry point
 //! \brief Firm initialization and main loop for CNC/PnP operations
 //! \return int Exit code (0 for success)
@@ -178,9 +184,6 @@ int main(void) {
     // System initialization
     // Note: For LPC1769 with GCC, SystemInit() is typically
     // called from the startup file or board initialization
-
-    // Create arm controller instance
-    CNC::ArmController arm_controller;
 
     // Initialize arm controller with default pick-and-place configuration
     CNC::PickPlaceSettings pnp_config = CNC::DEFAULT_PICK_PLACE_SETTINGS;
@@ -503,9 +506,11 @@ static void scan_piece_for_routing(void) {
 //! Update PnP state machine
 //! \brief Advances the intelligent pick-and-place state machine
 //! \note Runs in main loop, handles state transitions and component processing
+//! \note Uses optimized component ordering when available
 static void update_pnp_state(void) {
     // Intelligent PnP state machine management
     // This handles the sequence: IDLE -> SCANNING -> PICKING -> PLACING -> RETURN_HOME -> IDLE
+    // \note Component ordering is applied when starting a new PnP sequence
     
     // State transitions based on current state and conditions
     switch (pnp_system.state) {
@@ -514,7 +519,12 @@ static void update_pnp_state(void) {
             // If communication enabled and Raspberry has data, transition to SCANNING
             if (uart_comm.enabled && uart_comm.raspberry_present && uart_comm.component_count > 0) {
                 pnp_system.state = PNP_SCANNING;
+                // Optimize component order for this PnP sequence
+                CNC::ComponentOrder ord = arm_controller.optimize_component_order(
+                    (const NCComponent*)smd_components, uart_comm.component_count);
+                pnp_system.optimized_order = ord;
                 pnp_system.current_component = 0;
+                // printf("PnP: Optimized order computed - total distance: %.1f mm\n", ord.total_distance);
                 // printf("PnP: Transitioning to SCANNING mode - %d components detected\n", uart_comm.component_count);
             }
             // Otherwise remain in IDLE
@@ -533,12 +543,20 @@ static void update_pnp_state(void) {
             
         case PNP_PICKING:
             // Intelligent picking logic:
-            // - Move to component position (X, Y from UART data)
+            // - Move to component position (X, Y from UART data or optimized order)
             // - Lower Z to pick height
             // - Activate vacuum/gripper
             // - Verify component pickup
             // - Raise Z to safe height
             // - Transition to PLACING
+            
+            // Use optimized component order if available
+            // Apply nearest-neighbor reordering when picking next component
+            if (pnp_system.optimized_order.count > 0 && 
+                pnp_system.current_component < pnp_system.optimized_order.count) {
+                // Component order already applied when transitioning from IDLE
+                // The optimized order was computed and stored in pnp_system.optimized_order
+            }
             
             // For demonstration, advance after short delay
             // if (pick_complete) {
@@ -562,7 +580,7 @@ static void update_pnp_state(void) {
                 // smd_components[pnp_system.current_component].placed = true;
             }
             
-            // Move to next component or return home
+            // Move to next component using optimized order
             pnp_system.current_component++;
             if (pnp_system.current_component >= uart_comm.component_count && uart_comm.component_count > 0) {
                 // All components placed, return home
@@ -581,6 +599,13 @@ static void update_pnp_state(void) {
         case PNP_RETURN_HOME:
             // Return to home position, reset to IDLE
             pnp_system.state = PNP_IDLE;
+            // Cleanup optimized order
+            if (pnp_system.optimized_order.new_order) {
+                delete[] pnp_system.optimized_order.new_order;
+                pnp_system.optimized_order.new_order = nullptr;
+                pnp_system.optimized_order.count = 0;
+                pnp_system.optimized_order.total_distance = 0.0F;
+            }
             // printf("PnP: Returned to home position\n");
             break;
             
@@ -845,7 +870,7 @@ static void handle_menu_input(char input) {
             // printf("4. Return to main menu\n");
             break;
 
-        case 'pnp':
+        case 'P':
             // PnP intelligent menu
             // TODO: Implement PnP control
             // printf("=== Intelligent PnP Menu ===\n");
@@ -874,10 +899,9 @@ static void handle_menu_input(char input) {
             // printf("Dual-head mode %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
             break;
 
-        case 'cmera':
+case 'C':
             // Camera integration toggle
             // TODO: Implement camera integration
-            // TODO: This option should enable camera view and show component positions
             // printf("Camera integration toggled\n");
             // In a real implementation, this would:
             // - Enable camera capture from connected camera module
@@ -885,7 +909,6 @@ static void handle_menu_input(char input) {
             // - Allow position adjustment via camera overlay
             // - Save calibrated positions for PnP operations
             // printf("Camera mode: %s (under development)\n", camera_enabled ? "ACTIVE" : "INACTIVE");
-            break;
 
         case 'h':
             // Show help

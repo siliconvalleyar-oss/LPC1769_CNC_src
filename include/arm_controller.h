@@ -70,6 +70,14 @@ typedef struct {
     int components_remaining; //!< Components remaining on current feeder
 } MotorizedFeederStatus;
 
+//! LED indicator for component capture
+//! \brief Controls an LED to indicate component pickup status
+typedef struct {
+    bool enabled;           //!< Whether LED control is active
+    int gpio_pin;          //!< GPIO pin connected to LED
+    bool last_state;       //!< Last LED state (for toggling)
+} LedIndicator;
+
 //! Optimized component order result
 //! \brief Result of component reordering optimization
 struct ComponentOrder {
@@ -190,6 +198,15 @@ public:
     //! \return True if valid position available
     bool get_next_component_position(float* x, float* y, float* z);
 
+    //! **NEW**: LED indicator control for component capture
+    //! \brief Turn LED on to indicate component pickup
+    //! \param led LED indicator structure
+    void set_led_indicator(LedIndicator* led);
+
+    //! \brief Process LED indicator state
+    //! \param led LED indicator structure
+    void process_led_indicator(LedIndicator* led);
+
 private:
     PickPlaceSettings config_;
     ControllerMode mode_;
@@ -208,6 +225,9 @@ private:
     // **NEW**: Motorized feeder management
     MotorizedFeederConfig feeder_config_;
     MotorizedFeederStatus feeder_status_;
+    
+    // **NEW**: LED indicator for component capture
+    LedIndicator led_indicator_;
 };
 
 } // namespace CNC

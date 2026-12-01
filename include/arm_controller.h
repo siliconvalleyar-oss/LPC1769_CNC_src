@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <algorithm>
 #include "pololu_controller.h"
 #include "nc_parser.h"
 #include "config.h"
@@ -14,6 +15,14 @@ namespace CNC {
 enum ControllerMode {
     CNC_MODE,
     PNP_MODE
+};
+
+//! Optimized component order result
+//! \brief Result of component reordering optimization
+struct ComponentOrder {
+    int* new_order;          //!< Index mapping: new_order[i] = original component index
+    int count;               //!< Number of components reordered
+    float total_distance;    //!< Total optimized travel distance (mm)
 };
 
 //! Status information for the arm controller
@@ -62,6 +71,13 @@ public:
 
     // Generate a complete pick-and-place cycle from component data
     void cycle_component(const NCComponent& component);
+
+//! Optimize component pick order using Nearest Neighbor algorithm
+//! \brief Reorders components to minimize total travel distance between pick locations
+//! \param components Array of components to optimize
+//! \param count Number of components in array
+//! \return ComponentOrder with new ordering and total distance estimate
+ComponentOrder optimize_component_order(const NCComponent* components, int count);
 
     // Get current position as string
     std::string get_position() const;

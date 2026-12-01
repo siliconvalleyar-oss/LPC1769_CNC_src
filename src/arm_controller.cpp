@@ -193,3 +193,66 @@ void ArmController::set_pololu_controllers(
     y_controller_ = y;
     z_controller_ = z;
 }
+
+//! Nearest Neighbor optimization of component pick order
+//! \brief Reorders components to minimize total travel distance
+//! \param components Array of components to optimize
+//! \param count Number of components in array
+//! \return ComponentOrder with new ordering and total distance estimate
+ComponentOrder ArmController::optimize_component_order(const NCComponent* components, int count) {
+    ComponentOrder order;
+    order.count = count;
+    order.new_order = new (std::nothrow) int[count];
+    if (!order.new_order) {
+        order.total_distance = 0.0F;
+        return order;
+    }
+
+    // Track which components have been visited
+    std::vector<bool> visited(count, false);
+    order.new_order[0] = 0;
+    visited[0] = true;
+
+    // Start from first component position
+    float current_x = components[0].position[0];
+    float current_y = components[0].position[1];
+    order.total_distance = 0.0F;
+
+    // Nearest Neighbor algorithm
+    for (int i = 1; i < count; i++) {
+        // Find nearest unvisited component
+        int nearest = -1;
+        float min_dist = 1e6F;
+
+        for (int j = 0; j < count; j++) {
+            if (!visited[j]) {
+                float dx = components[j].position[0] - current_x;
+                float dy = components[j].position[1] - current_y;
+                float dist = std::sqrt(dx * dx + dy * dy);
+                if (dist < min_dist) {
+                    min_dist = dist;
+                    nearest = j;
+                }
+            }
+        }
+
+        if (nearest >= 0) {
+            order.new_order[i] = nearest;
+            visited[nearest] = true;
+            order.total_distance += min_dist;
+            current_x = components[nearest].position[0];
+            current_y = components[nearest].position[1];
+        } else {
+            // Fallback: remaining unvisited components
+            for (int j = 0; j < count; j++) {
+                if (!visited[j]) {
+                    order.new_order[i] = j;
+                    visited[j] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    return order;
+}

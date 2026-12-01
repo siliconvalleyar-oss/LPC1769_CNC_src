@@ -12,7 +12,9 @@ ArmController::ArmController()
       current_z_(0.0F),
       x_controller_(nullptr),
       y_controller_(nullptr),
-      z_controller_(nullptr) {}
+      z_controller_(nullptr),
+      uart_position_count(0) {
+}
 
 ArmController::~ArmController() {}
 
@@ -35,18 +37,16 @@ bool ArmController::init(const PickPlaceSettings& config) {
         config_.place_height = 10.0F;  // 10mm default place height
     }
 
+    // Initialize feeder config to defaults
+    feeder_config_ = default_feeder_config;
+    feeder_status_ = default_feeder_status;
+
     return true;
 }
 
 void ArmController::set_mode(bool pnp_mode) {
     pnp_mode_ = pnp_mode;
     mode_ = pnp_mode ? ControllerMode::PNP_MODE : ControllerMode::CNC_MODE;
-    // When switching modes, adjust controller behavior
-    if (pnp_mode_) {
-        // PnP mode: slower more precise movements, component alignment
-    } else {
-        // CNC mode: faster continuous movement
-    }
 }
 
 bool ArmController::is_pnp_mode() const {
@@ -194,65 +194,71 @@ void ArmController::set_pololu_controllers(
     z_controller_ = z;
 }
 
-//! Nearest Neighbor optimization of component pick order
-//! \brief Reorders components to minimize total travel distance
-//! \param components Array of components to optimize
-//! \param count Number of components in array
-//! \return ComponentOrder with new ordering and total distance estimate
-ComponentOrder ArmController::optimize_component_order(const NCComponent* components, int count) {
-    ComponentOrder order;
-    order.count = count;
-    order.new_order = new (std::nothrow) int[count];
-    if (!order.new_order) {
-        order.total_distance = 0.0F;
-        return order;
+//! **NEW**: Receive and process UART component position data
+//! \brief Process UART-received component position data
+//! \param position The component position data received from Raspberry Pi
+//! \note Updates internal state and marks component as ready for pickup
+void ArmController::process_uart_position(const UARTComponentPosition& position) {
+    // Add to buffer if there's room
+    if (uart_position_count < 10) {
+        uart_position_buffer[uart_position_count++] = position;
+    }
+}
+
+//! **NEW**: Motorized feeder control - advance to next component
+//! \brief Advance feeder to next component
+//! \return True if successful, false if no more components
+bool ArmController::advance_feeder() {
+    if (!feeder_config_.enabled) {
+        return false;
     }
 
-    // Track which components have been visited
-    std::vector<bool> visited(count, false);
-    order.new_order[0] = 0;
-    visited[0] = true;
+    // Move to next feeder position
+    feeder_status_.current_position++;
+    feeder_status_.components_remaining--;
 
-    // Start from first component position
-    float current_x = components[0].position[0];
-    float current_y = components[0].position[1];
-    order.total_distance = 0.0F;
-
-    // Nearest Neighbor algorithm
-    for (int i = 1; i < count; i++) {
-        // Find nearest unvisited component
-        int nearest = -1;
-        float min_dist = 1e6F;
-
-        for (int j = 0; j < count; j++) {
-            if (!visited[j]) {
-                float dx = components[j].position[0] - current_x;
-                float dy = components[j].position[1] - current_y;
-                float dist = std::sqrt(dx * dx + dy * dy);
-                if (dist < min_dist) {
-                    min_dist = dist;
-                    nearest = j;
-                }
-            }
-        }
-
-        if (nearest >= 0) {
-            order.new_order[i] = nearest;
-            visited[nearest] = true;
-            order.total_distance += min_dist;
-            current_x = components[nearest].position[0];
-            current_y = components[nearest].position[1];
-        } else {
-            // Fallback: remaining unvisited components
-            for (int j = 0; j < count; j++) {
-                if (!visited[j]) {
-                    order.new_order[i] = j;
-                    visited[j] = true;
-                    break;
-                }
-            }
-        }
+    // Check if tape is still present
+    if (feeder_status_.current_position >= feeder_config_.feeder_count) {
+        feeder_status_.tape_loaded = false;
+        return false;
     }
 
-    return order;
+    // Calculate position based on feeder pitch
+    feeder_status_.current_x = feeder_config_.feeder_pitch * feeder_status_.current_position;
+    feeder_status_.current_y = 0.0F;
+    feeder_status_.tape_loaded = true;
+
+    return true;
+}
+
+//! **NEW**: Set feeder configuration
+//! \brief Configure the motorized tape feeder settings
+//! \param config The feeder configuration to use
+void ArmController::set_feeder_config(const MotorizedFeederConfig& config) {
+    feeder_config_ = config;
+    feeder_status_ = default_feeder_status;
+    feeder_status_.enabled = config.enabled;
+}
+
+//! **NEW**: Get current feeder status
+//! \brief Get current feeder status information
+//! \return Current feeder status structure
+MotorizedFeederStatus ArmController::get_feeder_status() const {
+    return feeder_status_;
+}
+
+//! **NEW**: Calculate next component position considering feeder state
+//! \param[out] x X position output
+//! \param[out] y Y position output
+//! \param[out] z Z position output
+//! \return True if valid position available
+bool ArmController::get_next_component_position(float* x, float* y, float* z) {
+    if (!feeder_status_.enabled || !feeder_status_.tape_loaded || feeder_status_.components_remaining <= 0) {
+        return false;
+    }
+
+    *x = feeder_status_.current_x;
+    *y = feeder_status_.current_y;
+    *z = 0.0F;  // Z will be handled by PnP code
+    return true;
 }

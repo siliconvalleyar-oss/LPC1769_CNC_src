@@ -58,6 +58,26 @@ static ZProbeConfig z_probe = {
     .z_zero_set = false
 };
 
+//! Dual PnP head configuration
+//! \brief Configuration for two pick-and-place heads on same carriage
+typedef struct {
+    bool enabled;           //!< Whether dual-head mode is active
+    float spacing;         //!< Fixed distance between head A and head B (mm)
+    int active_head;       //!< Currently active head (0=head A, 1=head B)
+    float head_a_position[3]; //!< X, Y, Z position of head A
+    float head_b_position[3]; //!< X, Y, Z position of head B
+} DualPnPConfig;
+
+//! Global dual PnP configuration
+//! \brief Dual head pick-and-place system configuration
+static DualPnPConfig dual_pnp = {
+    .enabled = false,
+    .spacing = 25.0f,       //!< Default 25mm spacing between heads
+    .active_head = 0,
+    .head_a_position = {0.0f, 0.0f, 0.0f},
+    .head_b_position = {25.0f, 0.0f, 0.0f}
+};
+
 //! UART communication with Raspberry Pi
 //! \brief Structure for serial communication status and data
 typedef struct {
@@ -148,6 +168,8 @@ static void handle_uart_communication(void);
 static void scan_piece_for_routing(void);
 static void update_pnp_state(void);
 static void intelligent_pick_place(void);
+static void handle_dual_pnp_menu(void);
+static void toggle_dual_pnp(void);
 
 //! Main application entry point
 //! \brief Firm initialization and main loop for CNC/PnP operations
@@ -171,6 +193,9 @@ int main(void) {
 
     // Switch to Pick-and-Place mode
     arm_controller.set_mode(true);
+
+    // Initialize dual PnP configuration
+    // Default: two heads with 25mm spacing, head A active
 
     // Initialize UART communication (disabled by default, can be enabled via menu)
     // UART communication with Raspberry Pi for component positioning
@@ -199,7 +224,7 @@ int main(void) {
 
 //! Show main menu system
 //! \brief Displays the main menu and handles user input for tool management,
-//! Z-adjustment, PnP operations, and UART communication status
+//! Z-adjustment, PnP operations, dual-head configuration, and UART communication status
 static void show_main_menu(void) {
     int choice;
 
@@ -212,15 +237,28 @@ static void show_main_menu(void) {
     // Apply initial tool offsets
     apply_tool_offsets(current_tool);
 
-    // Display current configuration
+    // Display current configuration including dual-PnP status
     // TODO: Implement serial LCD/console output for LPC1769
     // printf("=== CNC Tool Management ===\n");
     // printf("Current tool: %s\n", tools[current_tool].name);
     // printf("Diameter: %.2f mm\n", tools[current_tool].diameter);
     // printf("Position - X: %.2f, Y: %.2f, Z: %.2f\n",
-    //        tools[current_tool].x_offset,
-    //        tools[current_tool].y_offset,
-    //        tools[current_tool].z_offset);
+    //       tools[current_tool].x_offset,
+    //       tools[current_tool].y_offset,
+    //       tools[current_tool].z_offset);
+
+    // Display dual-PnP status
+    // printf("=== Dual PnP Status ===\n");
+    // printf("Dual-head mode: %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
+    // printf("Active head: %s (Head %d)\n", 
+    //        dual_pnp.active_head == 0 ? "Head A" : "Head B", dual_pnp.active_head + 1);
+    // if (dual_pnp.enabled) {
+    //     printf("Head A position - X: %.2f, Y: %.2f, Z: %.2f\n",
+    //            dual_pnp.head_a_position[0], dual_pnp.head_a_position[1], dual_pnp.head_a_position[2]);
+    //     printf("Head B position - X: %.2f, Y: %.2f, Z: %.2f\n",
+    //            dual_pnp.head_b_position[0], dual_pnp.head_b_position[1], dual_pnp.head_b_position[2]);
+    //     printf("Head spacing: %.1f mm\n", dual_pnp.spacing);
+    // }
 
     // Display PnP and UART status
     // printf("=== System Status ===\n");
@@ -430,7 +468,7 @@ static void scan_piece_for_routing(void) {
     // - Probe at 4 corners of the PCB
     // - Probe at component locations
     // - Calculate transformation matrix
-    // - Update machine_x, machine_y, machine_z
+    // - Update machine coordinates
     
     // For demonstration, simulate a scan result
     // printf("=== Piece Scanning Started ===\n");
@@ -558,6 +596,7 @@ static void update_pnp_state(void) {
 //! \brief Executes the PnP sequence for current component based on state and positions
 //! \note Uses UART data for component positions if communication enabled,
 //! otherwise uses pre-configured SMD component positions
+//! \note Supports dual-head PnP mode when dual_pnp.enabled is true
 static void intelligent_pick_place(void) {
     // Intelligent pick-and-place execution
     // This is the core function that coordinates X, Y, Z movement with
@@ -588,10 +627,41 @@ static void intelligent_pick_place(void) {
     }
     
     if (has_positions) {
+        // Determine which head to use based on dual-PnP mode and component index
+        int target_head = 0;  // Default to head A
+        
+        if (dual_pnp.enabled) {
+            // Alternate heads or use specific head based on component
+            // Simple alternation: even components -> head A, odd -> head B
+            if (pnp_system.current_component % 2 == 0) {
+                target_head = 0;  // Head A
+            } else {
+                target_head = 1;  // Head B
+            }
+            // printf("PnP: Dual-head mode - using Head %d for component %d\n", target_head + 1, pnp_system.current_component + 1);
+        }
+        
+        // Apply head offset if in dual-head mode
+        float head_offset_x = 0.0f;
+        if (dual_pnp.enabled && target_head == 1) {
+            // Use the spacing configuration for head B offset
+            head_offset_x = dual_pnp.spacing;
+            // printf("PnP: Applying head offset of %.1f mm for Head B\n", dual_pnp.spacing);
+        }
+        
+        // Adjust target position based on active head
+        float adjusted_x = target_x + head_offset_x;
+        float adjusted_y = target_y;
+        float adjusted_z = target_z;
+        
         // TODO: Implement actual arm controller movement
         // Example movement sequence:
         // 1. Move X,Y to component position at safe Z height
-        // arm_controller.move_to_xy(target_x, target_y, pnp_system.pick_height);
+        // if (target_head == 0) {
+        //     arm_controller.move_to_xy(adjusted_x, adjusted_y, pnp_system.pick_height);
+        // } else {
+        //     arm_controller.move_to_xy(adjusted_x, adjusted_y, pnp_system.pick_height);
+        // }
         // 
         // 2. Lower Z to pick height
         // arm_controller.move_to_z(target_z + pnp_system.pick_height);
@@ -603,7 +673,12 @@ static void intelligent_pick_place(void) {
         // arm_controller.move_to_z(pnp_system.pick_height);
         // 
         // 5. Move to placement position
-        // arm_controller.move_to_xy(placement_x, placement_y);
+        // if (target_head == 0) {
+        //     arm_controller.move_to_xy(placement_x, placement_y);
+        // } else {
+        //     // For head B, adjust placement position
+        //     arm_controller.move_to_xy(placement_x + dual_pnp.spacing, placement_y);
+        // }
         // 
         // 6. Lower Z to place height
         // arm_controller.move_to_z(place_height);
@@ -612,8 +687,86 @@ static void intelligent_pick_place(void) {
         // arm_controller.place_component();
         // 
         // 8. Return to home or next position
-        // printf("PnP: Picking and placing component %d at (%.2f, %.2f, %.2f)\n",
-        //        pnp_system.current_component + 1, target_x, target_y, target_z);
+        // printf("PnP: Picking and placing component %d at (%.2f, %.2f, %.2f) with Head %d\n",
+        //        pnp_system.current_component + 1, adjusted_x, adjusted_y, adjusted_z, target_head + 1);
+    }
+}
+
+//! Handle dual PnP menu
+//! \brief Handles dual-head configuration and camera integration options
+static void handle_dual_pnp_menu(void) {
+    int choice;
+
+    // TODO: Implement serial input reading for LPC1769
+    // For demonstration, show menu options
+
+    // Display current dual-PnP configuration
+    // printf("=== Dual PnP Configuration ===\n");
+    // printf("Dual-head mode: %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
+    // printf("Active head: %s (Head %d)\n", 
+    //        dual_pnp.active_head == 0 ? "Head A" : "Head B", dual_pnp.active_head + 1);
+    // if (dual_pnp.enabled) {
+    //     printf("Head A position - X: %.2f, Y: %.2f, Z: %.2f\n",
+    //            dual_pnp.head_a_position[0], dual_pnp.head_a_position[1], dual_pnp.head_a_position[2]);
+    //     printf("Head B position - X: %.2f, Y: %.2f, Z: %.2f\n",
+    //            dual_pnp.head_b_position[0], dual_pnp.head_b_position[1], dual_pnp.head_b_position[2]);
+    //     printf("Head spacing: %.1f mm\n", dual_pnp.spacing);
+    // }
+
+    // printf("\n=== Dual PnP Menu ===\n");
+    // printf("1. Toggle Dual-head mode ON/OFF\n");
+    // printf("2. Select Active Head (A/B)\n");
+    // printf("3. Adjust Head Spacing\n");
+    // printf("4. Camera Integration\n");
+    // printf("5. Return to main menu\n");
+    // printf("Enter choice: ");
+    // scanf("%d", &choice);
+
+    // switch (choice) {
+    //     case 1:
+    //         toggle_dual_pnp();
+    //         break;
+    //     case 2:
+    //         // Select active head
+    //         dual_pnp.active_head = (dual_pnp.active_head == 0) ? 1 : 0;
+    //         // printf("Active head switched to %s\n", 
+    //         //        dual_pnp.active_head == 0 ? "Head A" : "Head B");
+    //         break;
+    //     case 3:
+    //         // Adjust head spacing
+    //         // printf("Enter new spacing (current: %.1f mm): ", dual_pnp.spacing);
+    //         // scanf("%f", &dual_pnp.spacing);
+    //         // printf("Head spacing set to %.1f mm\n", dual_pnp.spacing);
+    //         break;
+    //     case 4:
+    //         // Camera integration toggle
+    //         // TODO: Implement camera integration
+    //         // printf("Camera integration toggled: %s\n", camera_enabled ? "ON" : "OFF");
+    //         break;
+    //     case 5:
+    //         // Return to main menu
+    //         show_main_menu();
+    //         break;
+    //     default:
+    //         // printf("Invalid choice\n");
+    //         break;
+    // }
+}
+
+//! Toggle dual PnP mode
+//! \brief Enables/disables the dual-head pick-and-place mode
+static void toggle_dual_pnp(void) {
+    dual_pnp.enabled = !dual_pnp.enabled;
+    // printf("Dual-head mode %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
+    if (!dual_pnp.enabled) {
+        // Reset head positions when disabling
+        dual_pnp.head_a_position[0] = 0.0f;
+        dual_pnp.head_a_position[1] = 0.0f;
+        dual_pnp.head_a_position[2] = 0.0f;
+        dual_pnp.head_b_position[0] = dual_pnp.spacing;
+        dual_pnp.head_b_position[1] = 0.0f;
+        dual_pnp.head_b_position[2] = 0.0f;
+        // printf("Head positions reset to defaults\n");
     }
 }
 
@@ -714,11 +867,31 @@ static void handle_menu_input(char input) {
             }
             break;
 
+        case 'd':
+            // Dual PnP toggle
+            // Toggle dual-head pick-and-place mode
+            toggle_dual_pnp();
+            // printf("Dual-head mode %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
+            break;
+
+        case 'cmera':
+            // Camera integration toggle
+            // TODO: Implement camera integration
+            // TODO: This option should enable camera view and show component positions
+            // printf("Camera integration toggled\n");
+            // In a real implementation, this would:
+            // - Enable camera capture from connected camera module
+            // - Display component positions on camera feed
+            // - Allow position adjustment via camera overlay
+            // - Save calibrated positions for PnP operations
+            // printf("Camera mode: %s (under development)\n", camera_enabled ? "ACTIVE" : "INACTIVE");
+            break;
+
         case 'h':
             // Show help
             // TODO: Implement
             // printf("Ayuda: use 1-6 para seleccionar herramienta\n");
-            // printf("z = ajustes Z, pnp = PnP inteligente, u = UART/Raspberry, c = offsets, p = posicion\n");
+            // printf("z = ajustes Z, pnp = PnP inteligente, u = UART/Raspberry, d = dual PnP, cmera = camera\n");
             break;
 
         case 'm':
@@ -732,6 +905,7 @@ static void handle_menu_input(char input) {
             // printf("Reiniciando sistema...\n");
             // printf("UART: %s\n", uart_comm.enabled ? "ON" : "OFF");
             // printf("PnP state: %s\n", (int)pnp_system.state);
+            // printf("Dual PnP: %s\n", dual_pnp.enabled ? "ENABLED" : "DISABLED");
             break;
 
         case 's':

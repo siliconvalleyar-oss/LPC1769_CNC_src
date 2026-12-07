@@ -43,7 +43,6 @@ MBED_SOURCES= \
 
 # Project source files
 SRCS=src/main.cpp \
-     src/nc_parser.cpp \
      src/pololu_controller.cpp \
      src/arm_controller.cpp
 
